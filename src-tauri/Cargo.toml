@@ -1,0 +1,41 @@
+[package]
+name = "g27-studio"
+version = "2.0.0"
+description = "G27 Studio — Puente nativo en Rust para Logitech G27 hacia mando virtual Xbox 360 / Chiaki-ng"
+authors = ["aaron09aa"]
+edition = "2021"
+
+[lib]
+name = "g27_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libloading = "0.8"
+vigem-client = { version = "0.1", features = ["unstable_xtarget_notification"] }
+dirs = "6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Media_Multimedia",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
