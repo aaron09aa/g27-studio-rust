@@ -225,7 +225,7 @@ struct RawPersistedData {
     #[serde(default)]
     mapping: Option<serde_json::Value>,
     #[serde(default)]
-    profiles: BTreeMap<String, serde_json::Value>,
+    profiles: Option<serde_json::Value>,
 }
 
 pub struct Store {
@@ -238,8 +238,17 @@ pub struct Store {
 
 impl Store {
     fn backup_corrupt(path: &Path) -> Option<PathBuf> {
-        let backup = path.with_extension("json.bak");
-        fs::copy(path, &backup).ok().map(|_| backup)
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut candidate = path.with_extension(format!("json.bak-{ts}"));
+        let mut suffix = 1u32;
+        while candidate.exists() {
+            candidate = path.with_extension(format!("json.bak-{ts}-{suffix}"));
+            suffix += 1;
+        }
+        fs::copy(path, &candidate).ok().map(|_| candidate)
     }
 
     pub fn load(root: &Path) -> Self {
@@ -272,7 +281,9 @@ impl Store {
                         "Configuración dañada (respaldo guardado en {}): {e}",
                         b.file_name().unwrap_or_default().to_string_lossy()
                     ),
-                    None => format!("Configuración dañada; se cargaron valores por defecto: {e}"),
+                    None => format!(
+                        "Configuración dañada (no se pudo crear respaldo); se cargaron valores por defecto: {e}"
+                    ),
                 };
                 return store;
             }
@@ -282,10 +293,9 @@ impl Store {
         let mut had_error = false;
 
         if let Some(val) = raw.settings {
-            match serde_json::from_value::<Settings>(val).and_then(|s| {
-                s.validate()
-                    .map_err(serde::de::Error::custom)
-            }) {
+            match serde_json::from_value::<Settings>(val)
+                .and_then(|s| s.validate().map_err(serde::de::Error::custom))
+            {
                 Ok(s) => store.settings = s,
                 Err(e) => {
                     had_error = true;
@@ -295,10 +305,9 @@ impl Store {
         }
 
         if let Some(val) = raw.mapping {
-            match serde_json::from_value::<Mapping>(val).and_then(|m| {
-                m.validate()
-                    .map_err(serde::de::Error::custom)
-            }) {
+            match serde_json::from_value::<Mapping>(val)
+                .and_then(|m| m.validate().map_err(serde::de::Error::custom))
+            {
                 Ok(m) => store.mapping = m,
                 Err(e) => {
                     had_error = true;
@@ -307,32 +316,48 @@ impl Store {
             }
         }
 
-        for (name, val) in raw.profiles {
-            let parsed = serde_json::from_value::<Profile>(val)
-                .map_err(|e| e.to_string())
-                .and_then(|p| {
-                    Ok(Profile {
-                        settings: p.settings.validate()?,
-                        mapping: p.mapping.validate()?,
-                    })
-                });
-            match parsed {
-                Ok(p) => {
-                    store.profiles.insert(name, p);
+        match raw.profiles {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::Object(map)) => {
+                for (name, val) in map {
+                    let parsed = serde_json::from_value::<Profile>(val)
+                        .map_err(|e| e.to_string())
+                        .and_then(|p| {
+                            Ok(Profile {
+                                settings: p.settings.validate()?,
+                                mapping: p.mapping.validate()?,
+                            })
+                        });
+                    match parsed {
+                        Ok(p) => {
+                            store.profiles.insert(name, p);
+                        }
+                        Err(e) => {
+                            had_error = true;
+                            warnings.push(format!("perfil '{name}' omitido ({e})"));
+                        }
+                    }
                 }
-                Err(e) => {
-                    had_error = true;
-                    warnings.push(format!("perfil '{name}' omitido ({e})"));
-                }
+            }
+            Some(_) => {
+                had_error = true;
+                warnings.push("sección 'profiles' con formato inválido omitida".into());
             }
         }
 
         if had_error {
-            let _ = Self::backup_corrupt(&path);
-            store.warning = format!(
-                "Se recuperó parcialmente la configuración (respaldo en settings.json.bak): {}",
-                warnings.join("; ")
-            );
+            let bak = Self::backup_corrupt(&path);
+            store.warning = match bak {
+                Some(b) => format!(
+                    "Se recuperó parcialmente la configuración (respaldo en {}): {}",
+                    b.file_name().unwrap_or_default().to_string_lossy(),
+                    warnings.join("; ")
+                ),
+                None => format!(
+                    "Se recuperó parcialmente la configuración (no se pudo crear respaldo): {}",
+                    warnings.join("; ")
+                ),
+            };
         }
         store
     }
@@ -615,7 +640,11 @@ mod tests {
         let recovered = Store::load(&dir);
         assert_eq!(recovered.settings.force, 16);
         assert!(!recovered.warning.is_empty());
-        assert!(dir.join("settings.json.bak").exists());
+        let has_bak = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().starts_with("settings.json.bak-"));
+        assert!(has_bak);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -649,7 +678,27 @@ mod tests {
         assert!(store.profiles.contains_key("Valido"));
         assert!(!store.profiles.contains_key("Corrupto"));
         assert!(!store.warning.is_empty());
-        assert!(dir.join("settings.json.bak").exists());
+
+        // Probar profiles: null y profiles: [] sin perder settings ni mapping
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"settings":{"force":9},"mapping":{"axes":{"wheel":"X","gas":"Y","brake":"R"},"buttons":{"3":"TOUCHPAD"}},"profiles":null}"#,
+        )
+        .unwrap();
+        let store_null = Store::load(&dir);
+        assert_eq!(store_null.settings.force, 9);
+        assert_eq!(store_null.mapping.buttons.get("3").map(String::as_str), Some("TOUCHPAD"));
+        assert!(store_null.warning.is_empty());
+
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"settings":{"force":14},"mapping":{"axes":{"wheel":"X","gas":"Y","brake":"R"},"buttons":{"4":"RS_UP"}},"profiles":[]}"#,
+        )
+        .unwrap();
+        let store_arr = Store::load(&dir);
+        assert_eq!(store_arr.settings.force, 14);
+        assert_eq!(store_arr.mapping.buttons.get("4").map(String::as_str), Some("RS_UP"));
+        assert!(!store_arr.warning.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

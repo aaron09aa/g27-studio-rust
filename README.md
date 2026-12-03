@@ -34,7 +34,7 @@
 ## Key Features
 
 - **~250 Hz Target Native Rust Hardware Engine**: Reads axes/buttons via Windows `winmm` with 1 ms timer resolution, drives a virtual Xbox 360 gamepad via `vigem-client` (ViGEmBus), and handles rumble notifications with lock-free atomics. *(Note: actual effective latency still depends on Windows scheduling, Chiaki-ng, and Remote Play network latency.)*
-- **Dual Force Feedback Engines (Spring + Controller Rumble)**: Automatic selection with **SDL2 DirectInput Haptic** (primary, with finite 1.5 s effect watchdog timeouts) and **Logitech Gaming Software SDK** (fallback). Note that this translates the virtual controller's **two rumble channels + permanent centering spring**—not native steering telemetry from the game.
+- **Dual Force Feedback Engines (Spring + Controller Rumble)**: Automatic selection with **SDL2 DirectInput Haptic** (primary, using finite 1.5 s effect durations refreshed every 600 ms so effects expire if G27 Studio stops renewing them; this does not cover OS/driver freezes, Logitech SDK, or native autocentering) and **Logitech Gaming Software SDK** (fallback). Note that this translates the virtual controller's **two rumble channels + permanent centering spring**—not native steering telemetry from the game.
 - **Photorealistic Interactive UI**:
   - Real-time rotating **Logitech G27** wheel with angle readout, gas/brake pedal meters, and visual rumble feedback.
   - Clickable **DualSense Midnight Black** layout: click any button on the live dashboard to bind a physical wheel/shifter button in 1 click, with live animated L3/R3 sticks, touchpad hotspot, and live rumble sparkline.

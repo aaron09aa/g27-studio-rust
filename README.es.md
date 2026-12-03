@@ -14,7 +14,7 @@
 ## Mejoras frente a la versión 1.x (C# WPF + Python portátil)
 
 - **Motor 100 % nativo en Rust (~250 Hz objetivo)**: elimina la carpeta `runtime/` de Python 3.13 (~30 MB, +40 archivos) y usa temporizador de 1 ms (`timeBeginPeriod(1)`). *(Nota: la latencia final en partida depende también de Chiaki-ng y la red de Remote Play.)*
-- **Fuerza segura con watchdog (1,5 s)**: traduce las dos señales de vibración del mando virtual junto con un resorte de centrado permanente (no telemetría FFB nativa del juego). Los efectos SDL usan duración finita con renovación automática para que el volante se libere solo si el proceso se bloqueara.
+- **Fuerza con caducidad en SDL2**: traduce las dos señales de vibración del mando virtual junto con un resorte de centrado permanente (no telemetría FFB nativa del juego). En el motor SDL2 los efectos usan duración finita de 1,5 s renovada cada 600 ms para caducar si la app deja de renovarlos (no cubre bloqueos del propio controlador de Windows, el SDK de Logitech ni el autocentrado nativo).
 - **Asignación rápida en 1 clic desde el Panel en vivo**: pulsa cualquier botón sobre la foto del DualSense Midnight Black y pulsa el botón físico del G27 al instante.
 - **Persistencia resiliente con respaldo**: valida ajustes, mapeos y cada perfil por separado, guardando `settings.json.bak` ante cualquier error para evitar pérdidas.
 - **Nota sobre ViGEmBus**: el controlador ViGEmBus está archivado/retirado oficialmente por su autor, aunque sigue siendo funcional en Windows 10/11.

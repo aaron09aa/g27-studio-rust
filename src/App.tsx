@@ -118,6 +118,7 @@ export function App() {
   const [selectedProfile, setSelectedProfile] = useState<string>("");
 
   const settingsTimer = useRef<number | null>(null);
+  const pendingSettings = useRef<Settings | null>(null);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
 
   const pushLog = (msg: string, isError = false) => {
@@ -187,6 +188,17 @@ export function App() {
       window.clearTimeout(settingsTimer.current);
       settingsTimer.current = null;
     }
+    pendingSettings.current = null;
+  };
+
+  const flushPendingSettings = async () => {
+    const next = pendingSettings.current;
+    cancelPendingSettings();
+    if (next) {
+      await invoke("update_settings", { settings: next }).catch((e) =>
+        pushLog(String(e), true)
+      );
+    }
   };
 
   const queueSettings = (next: Settings, immediate = false) => {
@@ -197,11 +209,16 @@ export function App() {
         pushLog(String(e), true)
       );
     } else {
+      pendingSettings.current = next;
       settingsTimer.current = window.setTimeout(() => {
         settingsTimer.current = null;
-        invoke("update_settings", { settings: next }).catch((e) =>
-          pushLog(String(e), true)
-        );
+        const toSend = pendingSettings.current;
+        pendingSettings.current = null;
+        if (toSend) {
+          invoke("update_settings", { settings: toSend }).catch((e) =>
+            pushLog(String(e), true)
+          );
+        }
       }, 180);
     }
   };
@@ -221,7 +238,7 @@ export function App() {
   const rumblePower = Math.max(status.rumble[0], status.rumble[1]) / 255;
 
   const handleToggleBridge = async () => {
-    cancelPendingSettings();
+    await flushPendingSettings();
     try {
       await invoke(status.running ? "stop_bridge" : "start_bridge");
     } catch (e) {
@@ -314,7 +331,7 @@ export function App() {
         <div className="sidebar-footer">
           <span className="rust-badge">MOTOR NATIVO RUST · ~250 Hz</span>
           <span>LOCAL · WINDOWS</span>
-          <span>v2.0.1 · Tauri</span>
+          <span>v2.0.2 · Tauri</span>
         </div>
       </aside>
 
@@ -889,11 +906,12 @@ export function App() {
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() =>
+                  onClick={async () => {
+                    await flushPendingSettings();
                     invoke("save_profile", { name: profileName }).catch((e) =>
                       pushLog(String(e), true)
-                    )
-                  }
+                    );
+                  }}
                 >
                   Guardar perfil actual
                 </button>
@@ -971,11 +989,12 @@ export function App() {
                       key={level}
                       type="button"
                       className="btn"
-                      onClick={() =>
+                      onClick={async () => {
+                        await flushPendingSettings();
                         invoke("test_vibration", { level }).catch((e) =>
                           pushLog(String(e), true)
-                        )
-                      }
+                        );
+                      }}
                     >
                       {label}
                     </button>

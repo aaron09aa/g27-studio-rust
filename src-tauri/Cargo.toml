@@ -1,6 +1,6 @@
 [package]
 name = "g27-studio"
-version = "2.0.1"
+version = "2.0.2"
 description = "G27 Studio — Puente nativo en Rust para Logitech G27 hacia mando virtual Xbox 360 / Chiaki-ng"
 authors = ["aaron09aa"]
 edition = "2021"

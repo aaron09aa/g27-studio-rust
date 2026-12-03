@@ -552,19 +552,37 @@ impl ForceEngine for SdlHapticEngine {
             return Ok(());
         }
 
-        // Renovar watchdog de efectos finitos cada 600 ms
+        // Renovar watchdog de efectos finitos cada 600 ms y comprobar resultado
         let now = Instant::now();
         if now.duration_since(self.last_refresh) >= SDL_REFRESH_INTERVAL {
             self.last_refresh = now;
             if let Some(fns) = &self.fns {
-                if self.on && self.spring_id >= 0 {
-                    unsafe { (fns.haptic_run_effect)(self.haptic, self.spring_id, 1) };
+                if self.on
+                    && self.spring_id >= 0
+                    && unsafe { (fns.haptic_run_effect)(self.haptic, self.spring_id, 1) } < 0
+                {
+                    self.on = false;
+                    self.ready = false;
+                    self.note = format!("Falló la renovación del resorte SDL: {}", self.err());
+                    return Ok(());
                 }
-                if self.shaking && self.const_id >= 0 {
-                    unsafe { (fns.haptic_run_effect)(self.haptic, self.const_id, 1) };
+                if self.shaking
+                    && self.const_id >= 0
+                    && unsafe { (fns.haptic_run_effect)(self.haptic, self.const_id, 1) } < 0
+                {
+                    self.ready = false;
+                    self.on = false;
+                    self.note = format!("Falló la renovación de fuerza SDL: {}", self.err());
+                    return Ok(());
                 }
-                if self.applied != (0, 0) && self.sine_id >= 0 {
-                    unsafe { (fns.haptic_run_effect)(self.haptic, self.sine_id, 1) };
+                if self.applied != (0, 0)
+                    && self.sine_id >= 0
+                    && unsafe { (fns.haptic_run_effect)(self.haptic, self.sine_id, 1) } < 0
+                {
+                    self.ready = false;
+                    self.on = false;
+                    self.note = format!("Falló la renovación de vibración SDL: {}", self.err());
+                    return Ok(());
                 }
             }
         }
@@ -597,7 +615,12 @@ impl ForceEngine for SdlHapticEngine {
                 self.set_const(pct)?;
                 if !was_shaking && self.const_id >= 0 {
                     if let Some(fns) = &self.fns {
-                        unsafe { (fns.haptic_run_effect)(self.haptic, self.const_id, 1) };
+                        if unsafe { (fns.haptic_run_effect)(self.haptic, self.const_id, 1) } < 0 {
+                            self.ready = false;
+                            self.on = false;
+                            self.note = format!("No se pudo reactivar fuerza SDL: {}", self.err());
+                            return Ok(());
+                        }
                     }
                 }
             }
@@ -609,7 +632,12 @@ impl ForceEngine for SdlHapticEngine {
             self.set_sine(level, period)?;
             if was_idle && self.sine_id >= 0 {
                 if let Some(fns) = &self.fns {
-                    unsafe { (fns.haptic_run_effect)(self.haptic, self.sine_id, 1) };
+                    if unsafe { (fns.haptic_run_effect)(self.haptic, self.sine_id, 1) } < 0 {
+                        self.ready = false;
+                        self.on = false;
+                        self.note = format!("No se pudo reactivar vibración SDL: {}", self.err());
+                        return Ok(());
+                    }
                 }
             }
         }
