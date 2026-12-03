@@ -46,6 +46,7 @@ pub struct StatusPayload {
     pub spring: bool,
     pub engine: String,
     pub capture: bool,
+    pub capture_target: Option<String>,
     pub testing: bool,
     pub hz: u32,
 }
@@ -673,6 +674,7 @@ impl<F: Fn(WorkerEvent)> WorkerState<F> {
                     .map(|e| e.name().to_string())
                     .unwrap_or_default(),
                 capture: self.capture.is_some() || self.axis_capture.is_some(),
+                capture_target: self.capture.as_ref().map(|c| c.target.clone()),
                 testing: self.test_until.is_some(),
                 hz: self.measured_hz,
             };
@@ -683,12 +685,37 @@ impl<F: Fn(WorkerEvent)> WorkerState<F> {
     }
 }
 
+struct TimerResolutionGuard;
+
+impl TimerResolutionGuard {
+    fn new() -> Self {
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::Media::timeBeginPeriod(1);
+        }
+        Self
+    }
+}
+
+impl Drop for TimerResolutionGuard {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::Media::timeEndPeriod(1);
+        }
+    }
+}
+
 fn run_worker<F: Fn(WorkerEvent)>(data_dir: PathBuf, rx: Receiver<WorkerCommand>, emit: F) {
+    let _timer_guard = TimerResolutionGuard::new();
     let mut state = WorkerState::new(&data_dir, emit);
     state.emit_config();
     if !state.store.warning.is_empty() {
         state.log(state.store.warning.clone());
     }
+
+    let step = Duration::from_millis(4);
+    let mut next_tick = Instant::now();
 
     loop {
         let mut quit = false;
@@ -709,8 +736,18 @@ fn run_worker<F: Fn(WorkerEvent)>(data_dir: PathBuf, rx: Receiver<WorkerCommand>
             state.stop();
             state.err(format!("Puente detenido: {e}"));
             std::thread::sleep(Duration::from_millis(250));
+            next_tick = Instant::now();
+            continue;
         }
-        std::thread::sleep(Duration::from_millis(4));
+
+        next_tick += step;
+        let now = Instant::now();
+        if next_tick > now {
+            std::thread::sleep(next_tick - now);
+        } else if now.duration_since(next_tick) > Duration::from_millis(20) {
+            // Resincronizar si hubo una pausa del sistema o un driver bloqueado
+            next_tick = now;
+        }
     }
 
     state.stop();

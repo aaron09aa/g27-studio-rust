@@ -72,6 +72,7 @@ export interface StatusPayload {
   spring: boolean;
   engine: string;
   capture: boolean;
+  capture_target: string | null;
   testing: boolean;
   hz: number;
 }

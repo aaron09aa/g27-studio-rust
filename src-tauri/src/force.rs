@@ -99,7 +99,10 @@ union HapticEffect {
 const SDL_HAPTIC_CONSTANT: u16 = 1;
 const SDL_HAPTIC_SINE: u16 = 2;
 const SDL_HAPTIC_SPRING: u16 = 1 << 7;
-const SDL_INFINITY: u32 = 0xFFFF_FFFF;
+/// Duración finita (watchdog) para todos los efectos SDL: si el proceso se bloquea
+/// o muere abruptamente, el volante se libera solo en <= 1,5 s.
+const SDL_EFFECT_TTL_MS: u32 = 1500;
+const SDL_REFRESH_INTERVAL: Duration = Duration::from_millis(600);
 const SDL_INIT_JOYSTICK_HAPTIC: u32 = 0x200 | 0x1000;
 
 struct SdlFns {
@@ -131,8 +134,10 @@ pub struct SdlHapticEngine {
     haptic: *mut c_void,
     const_id: c_int,
     sine_id: c_int,
+    spring_id: c_int,
     const_eff: HapticEffect,
     sine_eff: HapticEffect,
+    last_refresh: Instant,
     strength: i32,
     vibration: i32,
     threshold: i32,
@@ -180,8 +185,10 @@ impl SdlHapticEngine {
             haptic: std::ptr::null_mut(),
             const_id: -1,
             sine_id: -1,
+            spring_id: -1,
             const_eff: HapticEffect { pad: [0; 160] },
             sine_eff: HapticEffect { pad: [0; 160] },
+            last_refresh: Instant::now(),
             strength,
             vibration: settings.vibration,
             threshold: settings.vibration_min,
@@ -368,7 +375,7 @@ impl SdlHapticEngine {
             constant: HapticConstant {
                 kind: SDL_HAPTIC_CONSTANT,
                 direction,
-                length: SDL_INFINITY,
+                length: SDL_EFFECT_TTL_MS,
                 delay: 0,
                 button: 0,
                 interval: 0,
@@ -383,7 +390,7 @@ impl SdlHapticEngine {
             periodic: HapticPeriodic {
                 kind: SDL_HAPTIC_SINE,
                 direction,
-                length: SDL_INFINITY,
+                length: SDL_EFFECT_TTL_MS,
                 delay: 0,
                 button: 0,
                 interval: 0,
@@ -411,7 +418,9 @@ impl SdlHapticEngine {
             return;
         }
 
-        let fns = self.fns.as_ref().unwrap();
+        let Some(fns) = self.fns.as_ref() else {
+            return;
+        };
         for id in [cid, sid] {
             if id >= 0 && unsafe { (fns.haptic_run_effect)(self.haptic, id, 1) } < 0 {
                 self.note = format!("SDL no pudo iniciar el efecto: {}", self.err());
@@ -425,13 +434,14 @@ impl SdlHapticEngine {
         }
 
         self.ready = true;
+        self.last_refresh = Instant::now();
         if self.strength > 0 {
             let coeff = ((self.strength as f64 / 20.0) * 32767.0).min(32767.0) as i16;
             let (sp_id, _) = self.new_effect(|direction| HapticEffect {
                 condition: HapticCondition {
                     kind: SDL_HAPTIC_SPRING,
                     direction,
-                    length: SDL_INFINITY,
+                    length: SDL_EFFECT_TTL_MS,
                     delay: 0,
                     button: 0,
                     interval: 0,
@@ -443,7 +453,10 @@ impl SdlHapticEngine {
                     center: [0; 3],
                 },
             });
-            let fns = self.fns.as_ref().unwrap();
+            self.spring_id = sp_id;
+            let Some(fns) = self.fns.as_ref() else {
+                return;
+            };
             if sp_id >= 0 {
                 self.on = unsafe { (fns.haptic_run_effect)(self.haptic, sp_id, 1) } == 0;
             }
@@ -535,7 +548,28 @@ impl ForceEngine for SdlHapticEngine {
                 }
             }
         }
-        if !self.ready || self.vibration <= 0 {
+        if !self.ready {
+            return Ok(());
+        }
+
+        // Renovar watchdog de efectos finitos cada 600 ms
+        let now = Instant::now();
+        if now.duration_since(self.last_refresh) >= SDL_REFRESH_INTERVAL {
+            self.last_refresh = now;
+            if let Some(fns) = &self.fns {
+                if self.on && self.spring_id >= 0 {
+                    unsafe { (fns.haptic_run_effect)(self.haptic, self.spring_id, 1) };
+                }
+                if self.shaking && self.const_id >= 0 {
+                    unsafe { (fns.haptic_run_effect)(self.haptic, self.const_id, 1) };
+                }
+                if self.applied != (0, 0) && self.sine_id >= 0 {
+                    unsafe { (fns.haptic_run_effect)(self.haptic, self.sine_id, 1) };
+                }
+            }
+        }
+
+        if self.vibration <= 0 {
             return Ok(());
         }
         let (large, small) = self.rumble;
@@ -552,8 +586,8 @@ impl ForceEngine for SdlHapticEngine {
             _ => (raw.sqrt().max(0.4) * self.vibration as f64).min(100.0) as i32,
         };
         if matches!(self.mode.as_str(), "shake" | "max" | "scaled") {
-            let now = Instant::now();
-            if !self.shaking || now >= self.next_flip {
+            let was_shaking = self.shaking;
+            if !was_shaking || now >= self.next_flip {
                 self.sign = -self.sign;
                 let half_ms = if large >= small { 60 } else { 35 };
                 self.next_flip = now + Duration::from_millis(half_ms);
@@ -561,12 +595,23 @@ impl ForceEngine for SdlHapticEngine {
                 let scale = if self.mode == "shake" { 0.6 } else { 1.0 };
                 let pct = (self.sign as f64 * level as f64 * scale) as i32;
                 self.set_const(pct)?;
+                if !was_shaking && self.const_id >= 0 {
+                    if let Some(fns) = &self.fns {
+                        unsafe { (fns.haptic_run_effect)(self.haptic, self.const_id, 1) };
+                    }
+                }
             }
         }
         if self.mode != "shake" && self.rumble != self.applied {
+            let was_idle = self.applied == (0, 0);
             self.applied = self.rumble;
             let period = if large >= small { 40 } else { 16 };
             self.set_sine(level, period)?;
+            if was_idle && self.sine_id >= 0 {
+                if let Some(fns) = &self.fns {
+                    unsafe { (fns.haptic_run_effect)(self.haptic, self.sine_id, 1) };
+                }
+            }
         }
         Ok(())
     }

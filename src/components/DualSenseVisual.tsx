@@ -11,7 +11,11 @@ interface Props {
   rumble: [number, number];
   rumbleHistory: number[];
   buttonToTarget: Record<string, string>;
+  connected: boolean;
+  captureTarget: string | null;
   onSelectTarget: (targetId: string) => void;
+  onCancelCapture: () => void;
+  onOpenMappings: (targetId: string) => void;
 }
 
 interface Hotspot {
@@ -64,7 +68,11 @@ export const DualSenseVisual: React.FC<Props> = ({
   rumble,
   rumbleHistory,
   buttonToTarget,
+  connected,
+  captureTarget,
   onSelectTarget,
+  onCancelCapture,
+  onOpenMappings,
 }) => {
   const [large, small] = rumble;
   const rumbleNorm = Math.max(large, small) / 255;
@@ -91,8 +99,40 @@ export const DualSenseVisual: React.FC<Props> = ({
     <div className="visual-panel">
       <div className="visual-header">
         <span className="section-kicker">MANDO VIRTUAL · DUALSENSE / XBOX</span>
-        <span className="hint-inline">Pulsa cualquier botón para asignarlo</span>
+        <span className="hint-inline">
+          {connected
+            ? "Clic en un botón para asignarlo al instante"
+            : "Pulsa un botón para ir a Asignaciones"}
+        </span>
       </div>
+
+      {captureTarget && (
+        <div className="capture-banner">
+          <div className="capture-banner-text">
+            <span className="capture-dot" />
+            <span>
+              Pulsa el botón del G27 para asignar{" "}
+              <strong>{TARGET_MAP[captureTarget]?.label ?? captureTarget}</strong>
+            </span>
+          </div>
+          <div className="capture-banner-actions">
+            <button
+              type="button"
+              className="btn-mini"
+              onClick={() => onOpenMappings(captureTarget)}
+            >
+              Manual
+            </button>
+            <button
+              type="button"
+              className="btn-mini btn-mini-danger"
+              onClick={onCancelCapture}
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className={`controller-stage ${rumbleNorm > 0.05 ? "rumbling-pad" : ""}`}>
         <div className="controller-frame">
@@ -107,11 +147,12 @@ export const DualSenseVisual: React.FC<Props> = ({
           {HOTSPOTS.map((h) => {
             const active = activeTargets.has(h.target);
             const hasMap = Boolean(assignedByTarget[h.target]?.length);
+            const isCapturing = captureTarget === h.target;
             return (
               <button
                 key={h.target}
                 type="button"
-                className={`pad-hotspot shape-${h.shape ?? "rect"} ${active ? "active" : ""} ${hasMap ? "mapped" : ""}`}
+                className={`pad-hotspot shape-${h.shape ?? "rect"} ${active ? "active" : ""} ${hasMap ? "mapped" : ""} ${isCapturing ? "capturing" : ""}`}
                 style={{
                   left: `${h.left}%`,
                   top: `${h.top}%`,
@@ -129,7 +170,7 @@ export const DualSenseVisual: React.FC<Props> = ({
           {/* Stick izquierdo animado (L3) */}
           <button
             type="button"
-            className={`pad-stick ${activeTargets.has("XUSB_GAMEPAD_LEFT_THUMB") ? "active" : ""}`}
+            className={`pad-stick ${activeTargets.has("XUSB_GAMEPAD_LEFT_THUMB") ? "active" : ""} ${captureTarget === "XUSB_GAMEPAD_LEFT_THUMB" ? "capturing" : ""}`}
             style={{
               left: "38.2%",
               top: "51.8%",
@@ -144,7 +185,7 @@ export const DualSenseVisual: React.FC<Props> = ({
           {/* Stick derecho animado (R3) */}
           <button
             type="button"
-            className={`pad-stick ${activeTargets.has("XUSB_GAMEPAD_RIGHT_THUMB") ? "active" : ""}`}
+            className={`pad-stick ${activeTargets.has("XUSB_GAMEPAD_RIGHT_THUMB") ? "active" : ""} ${captureTarget === "XUSB_GAMEPAD_RIGHT_THUMB" ? "capturing" : ""}`}
             style={{
               left: "61.8%",
               top: "51.8%",

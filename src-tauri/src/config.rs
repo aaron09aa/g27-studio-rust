@@ -218,6 +218,16 @@ struct PersistedData {
     profiles: BTreeMap<String, Profile>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct RawPersistedData {
+    #[serde(default)]
+    settings: Option<serde_json::Value>,
+    #[serde(default)]
+    mapping: Option<serde_json::Value>,
+    #[serde(default)]
+    profiles: BTreeMap<String, serde_json::Value>,
+}
+
 pub struct Store {
     pub path: PathBuf,
     pub settings: Settings,
@@ -227,6 +237,11 @@ pub struct Store {
 }
 
 impl Store {
+    fn backup_corrupt(path: &Path) -> Option<PathBuf> {
+        let backup = path.with_extension("json.bak");
+        fs::copy(path, &backup).ok().map(|_| backup)
+    }
+
     pub fn load(root: &Path) -> Self {
         let _ = fs::create_dir_all(root);
         let path = root.join("settings.json");
@@ -237,54 +252,89 @@ impl Store {
             profiles: BTreeMap::new(),
             warning: String::new(),
         };
-        if path.exists() {
-            match fs::read_to_string(&path) {
-                Ok(text) => {
-                    let clean = text.trim_start_matches('\u{feff}');
-                    match serde_json::from_str::<PersistedData>(clean) {
-                        Ok(data) => match Self::validate_persisted(data) {
-                            Ok((settings, mapping, profiles)) => {
-                                store.settings = settings;
-                                store.mapping = mapping;
-                                store.profiles = profiles;
-                            }
-                            Err(e) => {
-                                store.warning = format!(
-                                    "Configuración inválida; se cargaron los valores por defecto: {e}"
-                                );
-                            }
-                        },
-                        Err(e) => {
-                            store.warning = format!(
-                                "Configuración inválida; se cargaron los valores por defecto: {e}"
-                            );
-                        }
-                    }
-                }
+        if !path.exists() {
+            return store;
+        }
+        let text = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                store.warning = format!("No se pudo leer settings.json: {e}");
+                return store;
+            }
+        };
+        let clean = text.trim_start_matches('\u{feff}');
+        let raw = match serde_json::from_str::<RawPersistedData>(clean) {
+            Ok(r) => r,
+            Err(e) => {
+                let bak = Self::backup_corrupt(&path);
+                store.warning = match bak {
+                    Some(b) => format!(
+                        "Configuración dañada (respaldo guardado en {}): {e}",
+                        b.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                    None => format!("Configuración dañada; se cargaron valores por defecto: {e}"),
+                };
+                return store;
+            }
+        };
+
+        let mut warnings = Vec::new();
+        let mut had_error = false;
+
+        if let Some(val) = raw.settings {
+            match serde_json::from_value::<Settings>(val).and_then(|s| {
+                s.validate()
+                    .map_err(serde::de::Error::custom)
+            }) {
+                Ok(s) => store.settings = s,
                 Err(e) => {
-                    store.warning = format!("No se pudo leer settings.json: {e}");
+                    had_error = true;
+                    warnings.push(format!("ajustes inválidos ({e})"));
                 }
             }
         }
-        store
-    }
 
-    fn validate_persisted(
-        data: PersistedData,
-    ) -> Result<(Settings, Mapping, BTreeMap<String, Profile>), String> {
-        let settings = data.settings.validate()?;
-        let mapping = data.mapping.validate()?;
-        let mut profiles = BTreeMap::new();
-        for (name, p) in data.profiles {
-            profiles.insert(
-                name,
-                Profile {
-                    settings: p.settings.validate()?,
-                    mapping: p.mapping.validate()?,
-                },
+        if let Some(val) = raw.mapping {
+            match serde_json::from_value::<Mapping>(val).and_then(|m| {
+                m.validate()
+                    .map_err(serde::de::Error::custom)
+            }) {
+                Ok(m) => store.mapping = m,
+                Err(e) => {
+                    had_error = true;
+                    warnings.push(format!("mapeo inválido ({e})"));
+                }
+            }
+        }
+
+        for (name, val) in raw.profiles {
+            let parsed = serde_json::from_value::<Profile>(val)
+                .map_err(|e| e.to_string())
+                .and_then(|p| {
+                    Ok(Profile {
+                        settings: p.settings.validate()?,
+                        mapping: p.mapping.validate()?,
+                    })
+                });
+            match parsed {
+                Ok(p) => {
+                    store.profiles.insert(name, p);
+                }
+                Err(e) => {
+                    had_error = true;
+                    warnings.push(format!("perfil '{name}' omitido ({e})"));
+                }
+            }
+        }
+
+        if had_error {
+            let _ = Self::backup_corrupt(&path);
+            store.warning = format!(
+                "Se recuperó parcialmente la configuración (respaldo en settings.json.bak): {}",
+                warnings.join("; ")
             );
         }
-        Ok((settings, mapping, profiles))
+        store
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -565,6 +615,41 @@ mod tests {
         let recovered = Store::load(&dir);
         assert_eq!(recovered.settings.force, 16);
         assert!(!recovered.warning.is_empty());
+        assert!(dir.join("settings.json.bak").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_invalid_profile_does_not_wipe_settings_or_mapping() {
+        let dir = std::env::temp_dir().join(format!("g27_rust_partial_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let json = r#"{
+            "settings": { "force": 11, "vibration": 75 },
+            "mapping": { "axes": { "wheel": "X", "gas": "Y", "brake": "Z" }, "buttons": { "7": "TOUCHPAD" } },
+            "profiles": {
+                "Valido": {
+                    "settings": { "force": 18 },
+                    "mapping": { "axes": { "wheel": "X", "gas": "Y", "brake": "R" }, "buttons": {} }
+                },
+                "Corrupto": {
+                    "settings": { "force": 999 },
+                    "mapping": { "axes": { "wheel": "X", "gas": "Y", "brake": "R" }, "buttons": {} }
+                }
+            }
+        }"#;
+        fs::write(dir.join("settings.json"), json).unwrap();
+
+        let store = Store::load(&dir);
+        assert_eq!(store.settings.force, 11);
+        assert_eq!(store.mapping.axes.brake, "Z");
+        assert_eq!(store.mapping.buttons.get("7").map(String::as_str), Some("TOUCHPAD"));
+        assert!(store.profiles.contains_key("Valido"));
+        assert!(!store.profiles.contains_key("Corrupto"));
+        assert!(!store.warning.is_empty());
+        assert!(dir.join("settings.json.bak").exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

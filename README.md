@@ -26,20 +26,20 @@
 | **Chiaki-ng Touchpad (`T` key)** | Scoped strictly to foreground `chiaki-ng.exe` | Not built-in |
 | **Right Stick via Wheel / Shifter Buttons** | Native support with diagonals & opposite-axis cancel | Limited / awkward |
 | **Automatic Pedal Rest Calibration** | Handles both `0` and `65535` resting states in 1 click | Manual inversion |
-| **Polling Rate & Architecture** | Dedicated **250 Hz Rust** thread, lock-free rumble atomics | Legacy / heavier |
+| **Polling Rate & Architecture** | Dedicated **~250 Hz target Rust** thread (`timeBeginPeriod(1)`), lock-free rumble atomics | Legacy / heavier |
 | **Privacy & Footprint** | 100 % offline, no accounts, ~10 MB native executable | Varies |
 
 ---
 
 ## Key Features
 
-- **250 Hz Native Rust Hardware Engine**: Reads axes/buttons via Windows `winmm`, drives a virtual Xbox 360 gamepad via `vigem-client` (ViGEmBus), and handles rumble notifications with lock-free atomics.
-- **Dual Force Feedback Engines**: Automatic selection with **SDL2 DirectInput Haptic** (primary) and **Logitech Gaming Software SDK** (fallback), supporting `scaled`, `max`, `buzz`, `square`, `dirt`, `bumpy`, and `shake` vibration characters.
+- **~250 Hz Target Native Rust Hardware Engine**: Reads axes/buttons via Windows `winmm` with 1 ms timer resolution, drives a virtual Xbox 360 gamepad via `vigem-client` (ViGEmBus), and handles rumble notifications with lock-free atomics. *(Note: actual effective latency still depends on Windows scheduling, Chiaki-ng, and Remote Play network latency.)*
+- **Dual Force Feedback Engines (Spring + Controller Rumble)**: Automatic selection with **SDL2 DirectInput Haptic** (primary, with finite 1.5 s effect watchdog timeouts) and **Logitech Gaming Software SDK** (fallback). Note that this translates the virtual controller's **two rumble channels + permanent centering spring**—not native steering telemetry from the game.
 - **Photorealistic Interactive UI**:
   - Real-time rotating **Logitech G27** wheel with angle readout, gas/brake pedal meters, and visual rumble feedback.
-  - Clickable **DualSense Midnight Black** layout with PlayStation + Xbox labels, live animated L3/R3 sticks, touchpad hotspot, and live rumble sparkline.
-- **32 Physical Buttons & Axis Auto-Detection**: Click any control on the DualSense to bind it by pressing a physical button on the wheel or H-shifter.
-- **Profiles & Atomic Persistence**: Saved locally in `%LOCALAPPDATA%\G27Studio\settings.json` (100 % compatible with G27 Studio v1.x profiles and `g27_map.json` imports).
+  - Clickable **DualSense Midnight Black** layout: click any button on the live dashboard to bind a physical wheel/shifter button in 1 click, with live animated L3/R3 sticks, touchpad hotspot, and live rumble sparkline.
+- **32 Physical Buttons & Axis Auto-Detection**: Bind directly from the live dashboard or manually in the Assignments tab.
+- **Profiles & Resilient Atomic Persistence**: Saved locally in `%LOCALAPPDATA%\G27Studio\settings.json` (compatible with G27 Studio v1.x). Settings, mappings, and individual profiles are validated independently with automatic `settings.json.bak` backup on partial or corrupt recovery.
 - **Single-Instance & Safe Cleanup**: Automatically releases all force effects and unplugs the virtual controller on disconnect or exit.
 
 ---
@@ -48,7 +48,7 @@
 
 - **Windows 10 / 11 (64-bit)** with WebView2 Runtime (pre-installed on Windows 11).
 - **Logitech G27** driver (Logitech Gaming Software / compatible HID driver).
-- **ViGEmBus** driver installed ([ViGEmBus releases](https://github.com/nefarius/ViGEmBus/releases)).
+- **ViGEmBus** driver installed ([ViGEmBus releases](https://github.com/nefarius/ViGEmBus/releases) — note: ViGEmBus is officially archived/retired by its upstream author, though it remains widely used and functional on Windows 10/11).
 - **`SDL2.dll`** (64-bit) placed next to `G27Studio.exe` for the SDL DirectInput FFB engine (official binaries from [libsdl.org](https://github.com/libsdl-org/SDL/releases)).
 
 ---

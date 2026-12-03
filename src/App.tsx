@@ -87,6 +87,7 @@ const EMPTY_STATUS: StatusPayload = {
   spring: false,
   engine: "",
   capture: false,
+  capture_target: null,
   testing: false,
   hz: 250,
 };
@@ -181,17 +182,23 @@ export function App() {
     }
   }, [logs]);
 
+  const cancelPendingSettings = () => {
+    if (settingsTimer.current !== null) {
+      window.clearTimeout(settingsTimer.current);
+      settingsTimer.current = null;
+    }
+  };
+
   const queueSettings = (next: Settings, immediate = false) => {
     setSettings(next);
-    if (settingsTimer.current) {
-      window.clearTimeout(settingsTimer.current);
-    }
+    cancelPendingSettings();
     if (immediate) {
       invoke("update_settings", { settings: next }).catch((e) =>
         pushLog(String(e), true)
       );
     } else {
       settingsTimer.current = window.setTimeout(() => {
+        settingsTimer.current = null;
         invoke("update_settings", { settings: next }).catch((e) =>
           pushLog(String(e), true)
         );
@@ -214,10 +221,26 @@ export function App() {
   const rumblePower = Math.max(status.rumble[0], status.rumble[1]) / 255;
 
   const handleToggleBridge = async () => {
+    cancelPendingSettings();
     try {
       await invoke(status.running ? "stop_bridge" : "start_bridge");
     } catch (e) {
       pushLog(String(e), true);
+    }
+  };
+
+  const handleQuickBind = async (targetId: string) => {
+    setSelectedTarget(targetId);
+    if (status.connected) {
+      if (status.capture_target === targetId) {
+        await invoke("cancel_capture").catch((e) => pushLog(String(e), true));
+      } else {
+        await invoke("capture_button", { target: targetId }).catch((e) =>
+          pushLog(String(e), true)
+        );
+      }
+    } else {
+      setPage("asignaciones");
     }
   };
 
@@ -289,9 +312,9 @@ export function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <span className="rust-badge">MOTOR NATIVO RUST · 250 Hz</span>
+          <span className="rust-badge">MOTOR NATIVO RUST · ~250 Hz</span>
           <span>LOCAL · WINDOWS</span>
-          <span>v2.0.0 · Tauri</span>
+          <span>v2.0.1 · Tauri</span>
         </div>
       </aside>
 
@@ -372,7 +395,16 @@ export function App() {
                     rumble={status.rumble}
                     rumbleHistory={rumbleHistory}
                     buttonToTarget={mapping.buttons}
-                    onSelectTarget={(targetId) => {
+                    connected={status.connected}
+                    captureTarget={status.capture_target}
+                    onSelectTarget={handleQuickBind}
+                    onCancelCapture={() =>
+                      invoke("cancel_capture").catch((e) =>
+                        pushLog(String(e), true)
+                      )
+                    }
+                    onOpenMappings={(targetId) => {
+                      invoke("cancel_capture").catch(() => {});
                       setSelectedTarget(targetId);
                       setPage("asignaciones");
                     }}
@@ -643,11 +675,12 @@ export function App() {
                   <button
                     type="button"
                     className="btn"
-                    onClick={() =>
+                    onClick={() => {
+                      cancelPendingSettings();
                       invoke("restore_defaults").catch((e) =>
                         pushLog(String(e), true)
-                      )
-                    }
+                      );
+                    }}
                   >
                     <RotateCcw size={15} /> Restaurar valores por defecto
                   </button>
@@ -886,11 +919,12 @@ export function App() {
                   type="button"
                   className="btn"
                   disabled={!selectedProfile}
-                  onClick={() =>
+                  onClick={() => {
+                    cancelPendingSettings();
                     invoke("load_profile", { name: selectedProfile }).catch(
                       (e) => pushLog(String(e), true)
-                    )
-                  }
+                    );
+                  }}
                 >
                   Cargar perfil
                 </button>
