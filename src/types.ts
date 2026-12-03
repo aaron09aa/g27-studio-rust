@@ -9,6 +9,7 @@ export interface Settings {
   sensitivity: number;
   invert: boolean;
   device: number | null;
+  led_mode: string;
 }
 
 export interface AxesConfig {
@@ -74,6 +75,7 @@ export interface StatusPayload {
   capture: boolean;
   capture_target: string | null;
   testing: boolean;
+  led_mask: number;
   hz: number;
 }
 
@@ -126,6 +128,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sensitivity: 100,
   invert: false,
   device: null,
+  led_mode: "throttle",
 };
 
 export const AXES_LIST = ["X", "Y", "Z", "R", "U", "V"] as const;

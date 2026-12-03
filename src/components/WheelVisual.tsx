@@ -7,7 +7,23 @@ interface Props {
   brake: number; // 0..255
   rumblePower: number; // 0..1
   connected: boolean;
+  ledMask: number; // 5-bit mask 0..31
+  ledMode: string;
+  onChangeLedMode: (mode: string) => void;
 }
+
+const LED_SLOTS = [
+  { bit: 0, color: "green" },
+  { bit: 1, color: "green" },
+  { bit: 2, color: "amber" },
+  { bit: 3, color: "amber" },
+  { bit: 4, color: "red" },
+  { bit: 4, color: "red" },
+  { bit: 3, color: "amber" },
+  { bit: 2, color: "amber" },
+  { bit: 1, color: "green" },
+  { bit: 0, color: "green" },
+] as const;
 
 export const WheelVisual: React.FC<Props> = ({
   wheel,
@@ -15,6 +31,9 @@ export const WheelVisual: React.FC<Props> = ({
   brake,
   rumblePower,
   connected,
+  ledMask,
+  ledMode,
+  onChangeLedMode,
 }) => {
   const norm = Math.max(-1, Math.min(1, wheel / 32767));
   const deg = norm * 180;
@@ -52,6 +71,31 @@ export const WheelVisual: React.FC<Props> = ({
           />
           <div className="wheel-center-tick" />
         </div>
+      </div>
+
+      <div className="led-row">
+        <div className="led-strip" title="Estado en vivo de los LEDs RPM del Logitech G27">
+          {LED_SLOTS.map((slot, idx) => {
+            const lit = (ledMask & (1 << slot.bit)) !== 0;
+            return (
+              <span
+                key={idx}
+                className={`led-dot led-${slot.color} ${lit ? "lit" : ""}`}
+              />
+            );
+          })}
+        </div>
+        <select
+          className="led-select"
+          value={ledMode}
+          onChange={(e) => onChangeLedMode(e.target.value)}
+          title="Modo de los LEDs físicos del Logitech G27 (funciona también en ATS/ETS2 sin iniciar el puente)"
+        >
+          <option value="throttle">LEDs: Acelerador</option>
+          <option value="always">LEDs: Siempre encendidos</option>
+          <option value="rumble">LEDs: Vibración</option>
+          <option value="off">LEDs: Apagados</option>
+        </select>
       </div>
 
       <div className="steering-readout">

@@ -89,6 +89,7 @@ const EMPTY_STATUS: StatusPayload = {
   capture: false,
   capture_target: null,
   testing: false,
+  led_mask: 0,
   hz: 250,
 };
 
@@ -331,7 +332,7 @@ export function App() {
         <div className="sidebar-footer">
           <span className="rust-badge">MOTOR NATIVO RUST · ~250 Hz</span>
           <span>LOCAL · WINDOWS</span>
-          <span>v2.0.2 · Tauri</span>
+          <span>v2.1.0 · Tauri</span>
         </div>
       </aside>
 
@@ -400,6 +401,11 @@ export function App() {
                     brake={status.report.brake}
                     rumblePower={rumblePower}
                     connected={status.connected}
+                    ledMask={status.led_mask}
+                    ledMode={settings.led_mode}
+                    onChangeLedMode={(mode) =>
+                      queueSettings({ ...settings, led_mode: mode }, true)
+                    }
                   />
                 </div>
                 <div className="card">

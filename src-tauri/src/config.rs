@@ -55,6 +55,8 @@ pub struct Settings {
     pub invert: bool,
     #[serde(default)]
     pub device: Option<u32>,
+    #[serde(default = "default_led_mode")]
+    pub led_mode: String,
 }
 
 fn default_force() -> i32 {
@@ -75,6 +77,9 @@ fn default_engine() -> String {
 fn default_sensitivity() -> i32 {
     100
 }
+fn default_led_mode() -> String {
+    "throttle".to_string()
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -89,6 +94,7 @@ impl Default for Settings {
             sensitivity: 100,
             invert: false,
             device: None,
+            led_mode: "throttle".to_string(),
         }
     }
 }
@@ -120,6 +126,9 @@ impl Settings {
             .contains(&self.vibration_mode.as_str())
         {
             return Err("Opción desconocida: vibration_mode".into());
+        }
+        if !["throttle", "always", "rumble", "off"].contains(&self.led_mode.as_str()) {
+            return Err("Opción desconocida: led_mode".into());
         }
         if let Some(dev) = self.device {
             if dev > 15 {

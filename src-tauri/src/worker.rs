@@ -4,6 +4,7 @@ use crate::config::{
 };
 use crate::force::{start_engine, ForceEngine};
 use crate::gamepad::VirtualGamepad;
+use crate::leds::{compute_led_mask, G27Leds};
 use crate::touchpad::TouchpadKey;
 use crate::winmm::WinmmReader;
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,7 @@ pub struct StatusPayload {
     pub capture: bool,
     pub capture_target: Option<String>,
     pub testing: bool,
+    pub led_mask: u8,
     pub hz: u32,
 }
 
@@ -144,6 +146,8 @@ struct WorkerState<F: Fn(WorkerEvent)> {
     pad: Option<VirtualGamepad>,
     engine: Option<Box<dyn ForceEngine>>,
     touchpad: Option<TouchpadKey>,
+    leds: G27Leds,
+    last_led_mask: u8,
     running: bool,
     rumble: (u8, u8),
     events: u64,
@@ -173,6 +177,8 @@ impl<F: Fn(WorkerEvent)> WorkerState<F> {
             pad: None,
             engine: None,
             touchpad: None,
+            leds: G27Leds::new(),
+            last_led_mask: 0,
             running: false,
             rumble: (0, 0),
             events: 0,
@@ -511,6 +517,8 @@ impl<F: Fn(WorkerEvent)> WorkerState<F> {
             if let Some(tp) = &mut self.touchpad {
                 let _ = tp.update(false);
             }
+            self.leds.disconnect();
+            self.last_led_mask = 0;
             self.axis_capture = None;
             if self.engine.is_some() {
                 self.stop_engine();
@@ -590,6 +598,11 @@ impl<F: Fn(WorkerEvent)> WorkerState<F> {
                 targets: wanted.iter().cloned().collect(),
                 buttons: pressed_numbers(raw.buttons),
             };
+
+            // Actualizar LEDs físicos del G27 por HID compartido (funciona en Chiaki, ATS, ETS2 y escritorio)
+            let mask = compute_led_mask(&self.store.settings.led_mode, gas_val, self.rumble);
+            self.leds.set_mask(mask);
+            self.last_led_mask = mask;
 
             if self.running {
                 if let Some(pad) = &mut self.pad {
@@ -676,6 +689,7 @@ impl<F: Fn(WorkerEvent)> WorkerState<F> {
                 capture: self.capture.is_some() || self.axis_capture.is_some(),
                 capture_target: self.capture.as_ref().map(|c| c.target.clone()),
                 testing: self.test_until.is_some(),
+                led_mask: self.last_led_mask,
                 hz: self.measured_hz,
             };
             (self.emit)(WorkerEvent::Status(status));
@@ -751,4 +765,5 @@ fn run_worker<F: Fn(WorkerEvent)>(data_dir: PathBuf, rx: Receiver<WorkerCommand>
     }
 
     state.stop();
+    state.leds.turn_off();
 }

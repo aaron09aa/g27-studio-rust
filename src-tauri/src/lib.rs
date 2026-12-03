@@ -1,6 +1,7 @@
 pub mod config;
 pub mod force;
 pub mod gamepad;
+pub mod leds;
 pub mod touchpad;
 pub mod winmm;
 pub mod worker;
